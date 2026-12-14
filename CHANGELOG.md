@@ -13,7 +13,8 @@ as described in the OPODIS 2008 paper.
   on invalid input. This includes negative counters in hand-built stamps
   that the compact encoder could otherwise truncate. The normalizers accept
   well-formed raw trees. The constructors put no upper bound on counters.
-* Encode and decode stamps as ETF or in the compact format from Appendix A.
+* Encode and decode stamps in Erlang's External Term Format (ETF) or
+  the compact ITC format.
   Both decoders check for canonical encodings as they read, without encoding
   the stamp a second time. You can limit the total number of nodes and the
   depth of each tree. With a finite counter limit, decoding stops as soon

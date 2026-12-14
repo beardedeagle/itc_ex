@@ -115,9 +115,9 @@ defmodule ITC do
   ## Wire formats
 
     * Use `encode/1` and `decode/2` for Erlang's External Term Format (ETF).
-    * Use `encode_compact/2` and `decode_compact/2` for the bit encoding in
-      Appendix A of the paper. This is the format the Erlang implementations
-      use for `itc:encode/1` and `itc:decode/1`.
+    * Use `encode_compact/2` and `decode_compact/2` when you need smaller
+      messages or you're exchanging stamps with another implementation
+      that uses the compact ITC format.
 
   Both decoders check the input size before parsing and limit counter
   values as they read. See `decode/2` for the defaults. They accept only
@@ -598,12 +598,13 @@ defmodule ITC do
   end
 
   # ---------------------------------------------------------------------------
-  # Appendix A compact encoding
+  # Compact encoding
   # ---------------------------------------------------------------------------
 
   @doc group: "Wire Formats"
   @doc """
-  Encodes a stamp using Appendix A of the paper.
+  Encodes a stamp in the compact ITC format, with the id first and the
+  event tree immediately after it.
 
   By default you get a binary with enough trailing zeros to complete the
   last byte. Use `pad: false` for the exact bitstring that `itc:encode/1`

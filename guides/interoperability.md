@@ -6,10 +6,12 @@ ownership. Test both directions with known trees and bytes. If your
 encoder and decoder make the same mistake, a round trip through your
 own code can still pass.
 
-## Check exact Appendix A bits
+## Compare compact stamps bit for bit
 
-This nine-bit stamp comes from Bondy's Erlang implementation. It owns
-the right half of the interval and has a count of 3 across both halves.
+Use `pad: false` to compare the bits your encoder produces with the bits
+from another implementation. This nine-bit stamp comes from Bondy's
+Erlang implementation. It owns the right half of the interval and has a
+count of 3 across both halves.
 
 ```elixir
 iex> bits = <<77, 1::size(1)>>

@@ -26,11 +26,12 @@ a binary and checks the version, the tuple and integer tags, the shape of
 the trees and their normal form. It rejects compressed terms and trailing
 bytes.
 
-## Appendix A
+## Compact format
 
-`ITC.encode_compact/2` writes the id followed by the event tree. By
-default it pads the final byte with zeros. With `pad: false` it returns
-the exact bits specified by Appendix A of the paper.
+Use the compact format when you need to keep messages small.
+`ITC.encode_compact/2` packs the id and event tree into a single bitstring.
+The id comes first. If the stamp ends partway through a byte, the encoder
+fills the rest of that byte with zeros.
 
 ```elixir
 iex> seed = ITC.seed()
@@ -58,6 +59,11 @@ flowchart LR
     I["Bits 1 to 3<br/>Id 001"] --- E["Bits 4 to 7<br/>Event 1000"]
     E -.- P["Bit 8<br/>Padding 0"]
 ```
+
+If you're writing your own encoder, [page 13 of the ITC paper][encoding]
+shows how to encode each node.
+
+[encoding]: https://gsd.di.uminho.pt/members/cbm/ps/itc2008.pdf#page=13
 
 A stamp you can encode locally may exceed the receiver's [decoder
 limits](security.md). Check those limits in both formats when

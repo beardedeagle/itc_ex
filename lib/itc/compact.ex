@@ -1,6 +1,6 @@
 defmodule ITC.Compact do
   @moduledoc false
-  # The binary encoding from Appendix A of the ITC paper, bit-compatible with
+  # The compact encoding from "A Binary Encoding for ITC", bit-compatible with
   # `itc:encode/1` and `itc:decode/1` in the reference implementations.
   #
   #   enc_i(0)       = <<0:2, 0:1>>
@@ -30,7 +30,7 @@ defmodule ITC.Compact do
 
   @uint64_max bsl(1, 64) - 1
 
-  # Appendix A uses a marker and prefix as wide as the payload. Match
+  # The marker and prefix together are as wide as the payload. Match
   # complete numbers up to one payload byte without scanning their prefixes.
   @short_numbers for width <- 2..8, do: {width, bsl(1, width) - 2, bsl(1, width) - 4}
   @compile {:inline, event_children: 7, dec_root: 6, take_pair: 2, short_leaf: 6, step: 3}
@@ -107,7 +107,7 @@ defmodule ITC.Compact do
   defp bits_in_byte(b), do: 1 + bits_in_byte(bsr(b, 1))
 
   @doc """
-  Decodes Appendix A bits and checks the counter, node and depth limits.
+  Decodes a compact stamp and checks the counter, node and depth limits.
 
   Returns `{:ok, id, event, padding, status}` or `{:error, reason}` if the
   input is malformed or exceeds a limit. Check the padding before using
@@ -341,7 +341,7 @@ defmodule ITC.Compact do
     {n, rest, budget, status}
   end
 
-  # Appendix A omits zero bases. An explicit zero is noncanonical.
+  # The compact format omits zero bases. An explicit zero is noncanonical.
   defp base_status(status, 0), do: Normal.canonical(status, false)
   defp base_status(status, _n), do: status
 
@@ -519,7 +519,7 @@ defmodule ITC.Compact do
   defp take_node(0, _), do: fail(:too_many_nodes)
   defp take_node(nodes, _), do: nodes - 1
 
-  # Appendix A encodes the base as a leaf, <<1:1, enc_n(n, 2)>>. The
+  # The compact format encodes the base as a leaf, <<1:1, enc_n(n, 2)>>. The
   # reference decoder also accepts a subtree here. We require a leaf.
   defp dec_leaf(<<2::2, n::2, rest::bitstring>>, {max, _}, offset),
     do: {n, counter_offset(offset, n, max), rest}

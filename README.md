@@ -71,7 +71,7 @@ It follows two people editing a shared note offline.
 | `send_event/1`, `receive_event/2`, `sync/2` | Record a send or receive, or synchronize two clocks. Only anonymous messages can be received. |
 | `leq?/2`, `relation/2`, `concurrent?/2` | Compare histories. `relation/2` returns `:eq`, `:lt`, `:gt` or `:concurrent`. |
 | `encode/1`, `decode/2` | Encode and decode Erlang's External Term Format (ETF). |
-| `encode_compact/2`, `decode_compact/2` | The paper's Appendix A bit encoding. |
+| `encode_compact/2`, `decode_compact/2` | Encode and decode stamps in the compact wire format. |
 | `new/2`, `from_tuple/1`, `to_tuple/1` | Build a stamp from its id and event trees or convert it back to a tuple. |
 | `anonymous?/1` | Returns `true` if the stamp owns no part of the interval. |
 | `valid?/1`, `node_count/1` | Validate a stamp or count the nodes in its trees. |
@@ -132,14 +132,15 @@ Both send and receive raise `ArgumentError` if the local stamp is anonymous.
 
 | Property | `encode/1` | `encode_compact/2` |
 | --- | --- | --- |
-| Format | `{1, id, event}` as External Term Format | Appendix A bits, zero-padded to whole bytes |
+| Format | `{1, id, event}` as External Term Format | The id and event tree packed into bits, with zeros to fill the last byte |
 | Size | Depends on the trees and counters | Also depends on the trees and counters, often smaller |
 | Stable across OTP releases | CI compares the bytes across supported runtimes | Independent of OTP's ETF encoder |
-| Interoperable with | BEAM nodes running this library | Appendix A codecs, tested with Bondy's Erlang implementation |
+| Interoperable with | BEAM nodes running this library | Other implementations of the compact format, including Bondy's Erlang implementation |
 
-Use `encode_compact(stamp, pad: false)` if you need the exact bits from
-Appendix A. `decode_compact/2` accepts those bits or the same bits padded
-with zeros to the next byte boundary.
+In the [compact format](guides/wire_formats.md#compact-format), a seed
+takes seven bits. By default, `encode_compact/2` adds a zero to finish
+the byte. Use `encode_compact(stamp, pad: false)` if the receiver expects
+the unpadded bits. `decode_compact/2` accepts either form.
 
 The tests include 20 examples from Bondy's Erlang `bondy_itc:encode/1` at
 commit `b3748a19ee15f7dd61740ceea109efa1d69aa9a9`. See
@@ -222,7 +223,7 @@ properties. Run `just --list` to see the individual checks.
   It finds the minimum recursively, builds the lifted trees and compares
   the number of expansions before comparing depths, as the paper does
   with its large constant N. We compare `event`, `join`, `fork`, `peek`,
-  `leq` and the Appendix A encoder against this implementation on randomly
+  `leq` and the compact encoder against this implementation on randomly
   generated trees in normal form.
 * We check every intermediate stamp in the example from section 5.1 against
   the values worked out by hand.
