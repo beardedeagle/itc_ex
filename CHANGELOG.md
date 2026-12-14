@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-14
 
 First release of `itc_ex`, an Elixir implementation of Interval Tree Clocks
 as described in the OPODIS 2008 paper.
