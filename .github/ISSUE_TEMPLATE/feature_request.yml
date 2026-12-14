@@ -1,0 +1,23 @@
+name: Feature request
+labels: [enhancement]
+description: Suggest a change to the library or its documentation.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: What's missing from the API or the docs?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: How would you use this?
+      description: Show a short example or point to the relevant section of the ITC paper.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What alternatives have you tried?
+      description: How would these affect other callers or the bytes sent over the wire?

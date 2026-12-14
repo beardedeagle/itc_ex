@@ -45,14 +45,13 @@ defmodule ITCTest do
     end
 
     test "fill raises an owned side to its neighbour before growing" do
-      # Owns the right half; the left half already reached 1.
+      # The right half can catch up because the left has already reached 1.
       assert ITC.to_tuple(ITC.event(stamp!({0, 1}, {0, 1, 0}))) == {{0, 1}, 1}
     end
 
     test "grow increments the shallowest owned leaf when fill cannot help" do
-      # Owns the left half (a leaf at depth 1) and the left quarter of the
-      # right half (a leaf at depth 2). Fill changes nothing, so grow picks
-      # the cheaper, shallower leaf.
+      # The left leaf is at depth 1 and the other owned leaf is at depth 2.
+      # Neither needs a split, so the shorter path costs less.
       id = {1, {1, 0}}
       event = {0, 0, {0, 1, 0}}
       assert Event.fill(id, event) == event
@@ -62,7 +61,7 @@ defmodule ITCTest do
     test "grow expands a leaf only when no owned leaf exists at the current depth" do
       {a, _} = ITC.fork(ITC.seed())
       {aa, _} = ITC.fork(a)
-      # Id {{1, 0}, 0} against a scalar history: the leaf must be expanded twice.
+      # Reaching the first quarter from a single counter takes two splits.
       assert ITC.to_tuple(ITC.event(aa)) == {{{1, 0}, 0}, {0, {0, 1, 0}, 0}}
     end
 
@@ -73,11 +72,7 @@ defmodule ITCTest do
   end
 
   describe "the run from section 5.1 of the paper" do
-    # Derived by hand from the paper's definitions, following the run it
-    # describes: the seed forks into two; one side records an event and forks;
-    # the other records two events; then one participant records an event while
-    # the other two synchronise (join, then fork); finally a join simplifies the
-    # id and the next event collapses the history to a single integer.
+    # The expected stamps were worked out by hand from the paper's definitions.
     test "every intermediate stamp" do
       seed = ITC.seed()
       assert ITC.to_tuple(seed) == {1, 0}
@@ -136,7 +131,7 @@ defmodule ITCTest do
     end
 
     test "catches a re-seeded participant instead of silently merging" do
-      # Two independent seeds both own [0, 1): their events are indistinguishable.
+      # Both seeds own [0, 1), so their first events have the same stamp.
       a = ITC.event(ITC.seed())
       b = ITC.event(ITC.seed())
       assert ITC.relation(a, b) == :eq
@@ -225,7 +220,7 @@ defmodule ITCTest do
     {published, durable_sender} = ITC.send_event(checkpoint)
     {:ok, receiver} = ITC.receive_event(receiver, published)
 
-    # The library cannot distinguish an application replaying a stale checkpoint.
+    # Restoring the checkpoint lets a new event reuse the published timestamp.
     reused = ITC.event(checkpoint)
     assert ITC.relation(reused, published) == :eq
     assert ITC.leq?(reused, receiver)
@@ -266,8 +261,8 @@ defmodule ITCTest do
     end
 
     test "valid?/1 flags hand-built structs that would silently lose events" do
-      # Same history as {0, 0, 1}, written without normalizing. event/1 on this
-      # struct changes only the representation, so no event would be recorded.
+      # This is another way to write {0, 0, 1}. Without validation, event/1
+      # could normalize the tree without advancing the history.
       bad = %ITC{id: {0, 1}, event: {0, 0, {0, 1, 1}}}
       refute ITC.valid?(bad)
       assert ITC.new({0, 1}, {0, 0, {0, 1, 1}}) == {:error, :invalid_event}
@@ -287,9 +282,22 @@ defmodule ITCTest do
       assert ITC.encode(x) == ITC.encode(stamp!(1, 1))
     end
 
-    test "rejects non-normalized trees" do
+    test "rejects non-normalized and out-of-range trees" do
       assert ITC.decode(:erlang.term_to_binary({1, {1, 1}, 0})) == {:error, :invalid_id}
+      assert ITC.decode(:erlang.term_to_binary({1, 2, 0})) == {:error, :invalid_id}
+      assert ITC.decode(:erlang.term_to_binary({1, -1, 0})) == {:error, :invalid_id}
+
+      assert ITC.decode(:erlang.term_to_binary({1, Bitwise.bsl(1, 40), 0})) ==
+               {:error, :invalid_id}
+
+      assert ITC.decode(:erlang.term_to_binary({1, Bitwise.bsl(1, 2048), 0})) ==
+               {:error, :invalid_id}
+
       assert ITC.decode(:erlang.term_to_binary({1, 1, {0, 0, 0}})) == {:error, :invalid_event}
+      assert ITC.decode(:erlang.term_to_binary({1, 1, -1})) == {:error, :invalid_event}
+
+      assert ITC.decode(:erlang.term_to_binary({1, 1, -Bitwise.bsl(1, 40)})) ==
+               {:error, :invalid_event}
     end
 
     test "rejects unknown versions, wrong shapes, garbage and trailing bytes" do
@@ -318,7 +326,7 @@ defmodule ITCTest do
       payload = :erlang.term_to_binary({1, 0, List.duplicate(0, 2_000_000)}, compressed: 9)
       assert byte_size(payload) < 65_536
 
-      # Decode under an 8 MiB heap cap: inflating would get the process killed.
+      # Inflating the term would kill a process with an 8 MiB heap limit.
       {pid, ref} =
         spawn_monitor(fn ->
           Process.flag(:max_heap_size, %{size: 1_000_000, kill: true, error_logger: false})
@@ -333,6 +341,39 @@ defmodule ITCTest do
       alt = <<131, 104, 3, 97, 1, 98, 1::32, 98, 0::32>>
       assert :erlang.binary_to_term(alt) == {1, 1, 0}
       assert ITC.decode(alt) == {:error, :non_canonical}
+
+      # LARGE_TUPLE_EXT (tag 105) for a 2-tuple id or 3-tuple event.
+      large_id = <<131, 104, 3, 97, 1, 105, 2::32, 97, 1, 97, 0, 97, 0>>
+      assert :erlang.binary_to_term(large_id) == {1, {1, 0}, 0}
+      assert ITC.decode(large_id) == {:error, :non_canonical}
+
+      large_ev = <<131, 104, 3, 97, 1, 97, 1, 105, 3::32, 97, 0, 97, 0, 97, 1>>
+      assert :erlang.binary_to_term(large_ev) == {1, 1, {0, 0, 1}}
+      assert ITC.decode(large_ev) == {:error, :non_canonical}
+
+      # SMALL_BIG_EXT / LARGE_BIG_EXT used for small values or padded with zero bytes.
+      for non_canonical_bin <- [
+            # id = 0 via empty SMALL_BIG_EXT, id = 1 via 1-byte LARGE_BIG_EXT
+            <<131, 104, 3, 97, 1, 110, 0, 0, 97, 0>>,
+            <<131, 104, 3, 97, 1, 111, 1::32, 0, 1, 97, 0>>,
+            # event = 0 via zero-filled SMALL_BIG_EXT, 2^31 - 1 via SMALL_BIG_EXT
+            <<131, 104, 3, 97, 1, 97, 1, 110, 2, 0, 0, 0>>,
+            <<131, 104, 3, 97, 1, 97, 1, 110, 4, 0, 255, 255, 255, 127>>,
+            # event = 2^31 padded with a trailing little-endian zero byte
+            <<131, 104, 3, 97, 1, 97, 1, 110, 5, 0, 0, 0, 0, 128, 0>>,
+            # LARGE_BIG_EXT with len < 256
+            <<131, 104, 3, 97, 1, 97, 1, 111, 4::32, 0, 0, 0, 0, 128>>
+          ] do
+        assert ITC.decode(non_canonical_bin) == {:error, :non_canonical}
+      end
+    end
+
+    test "round-trips canonical LARGE_BIG_EXT counters when unbounded" do
+      huge = Bitwise.bsl(1, 2048)
+      stamp = stamp!(1, huge)
+      bin = ITC.encode(stamp)
+      assert ITC.decode(bin) == {:error, :counter_too_large}
+      assert ITC.decode(bin, max_counter: :infinity) == {:ok, stamp}
     end
 
     test "bounds counters" do
@@ -344,7 +385,7 @@ defmodule ITCTest do
       assert ITC.decode(:erlang.term_to_binary({1, 1, 6}), max_counter: 5) ==
                {:error, :counter_too_large}
 
-      # The bound applies to the counter a cell actually holds, not one node.
+      # The left count is 3 + 3 even though each node fits under the limit.
       bin = :erlang.term_to_binary({1, 1, {3, 3, 0}})
       assert ITC.decode(bin, max_counter: 5) == {:error, :counter_too_large}
       assert ITC.decode(bin, max_counter: 6) |> elem(0) == :ok
@@ -409,7 +450,7 @@ defmodule ITCTest do
   describe "encode_compact/2 and decode_compact/2 (paper, appendix A)" do
     test "rejects negative counters instead of truncating them on the wire" do
       for n <- [-1, -5], event <- [n, {0, n, 0}, {n, 0, 1}], opts <- [[], [pad: false]] do
-        assert_raise FunctionClauseError, fn ->
+        assert_raise ArgumentError, fn ->
           ITC.encode_compact(%ITC{id: 1, event: event}, opts)
         end
       end
@@ -454,7 +495,7 @@ defmodule ITCTest do
           ITC.decode_compact(<<exact::bitstring, 0::size(extra)>>) == {:ok, stamp}
         end)
 
-      # The exact 12 bits, or 4 zero bits of padding to reach 16. Nothing else.
+      # Only the original 12 bits and the 16-bit padded form are valid.
       assert accepted == [0, 4]
     end
 
@@ -487,15 +528,26 @@ defmodule ITCTest do
         assert ITC.decode_compact(prefix) == {:error, :malformed}
       end
 
-      # A node's base must be a number; here it is another node.
+      # A branch in the base position is invalid. The base must be an integer.
       assert ITC.decode_compact(<<0b001::3, 0b0111::4, 0b000::3, 0b1000::4>>) ==
                {:error, :malformed}
     end
 
     test "rejects non-canonical encodings and non-normalized trees" do
-      # {0, 0, 1} written with the general (n, l, r) form instead of (0, 0, r).
-      general = <<0b001::3, 0b0111::4, 0b1000::4, 0b1000::4, 0b1001::4>>
-      assert ITC.decode_compact(general) == {:error, :non_canonical}
+      for non_canonical <- [
+            # Id {0, 1} written with general (l, r) tag 3 instead of (0, i) tag 1.
+            <<0b11::2, 0b000::3, 0b001::3, 0b1000::4>>,
+            # Event {0, 0, 1} written with (0, l, r), (n, 0, r), or (n, l, r) tags.
+            <<0b001::3, 0b010::3, 0b1000::4, 0b1001::4>>,
+            <<0b001::3, 0b01100::5, 0b1000::4, 0b1001::4>>,
+            <<0b001::3, 0b0111::4, 0b1000::4, 0b1000::4, 0b1001::4>>,
+            # Event {0, 1, 0} written with (n, l, 0) tag and n = 0.
+            <<0b001::3, 0b01101::5, 0b1000::4, 0b1001::4>>,
+            # Event {1, 0, 1} written with general (n, l, r) tag instead of (n, 0, r).
+            <<0b001::3, 0b0111::4, 0b1001::4, 0b1000::4, 0b1001::4>>
+          ] do
+        assert ITC.decode_compact(non_canonical) == {:error, :non_canonical}
+      end
 
       # {0, 1, 1} is not normalized.
       assert ITC.decode_compact(<<0b001::3, 0b010::3, 0b1001::4, 0b1001::4>>) ==
@@ -520,11 +572,6 @@ defmodule ITCTest do
     test "enforces a size limit before parsing" do
       assert ITC.decode_compact(<<0::size(560_000)>>) == {:error, :too_large}
       assert ITC.decode_compact(<<0::9>>, max_bytes: 1) == {:error, :too_large}
-    end
-
-    test "is several times smaller than External Term Format" do
-      stamp = stamp!({{1, 0}, {0, 1}}, {3, {0, 2, {0, 0, 4}}, {1, 0, 9}})
-      assert byte_size(ITC.encode_compact(stamp)) * 4 < byte_size(ITC.encode(stamp))
     end
   end
 

@@ -9,13 +9,9 @@ defmodule ITC.PropertyTest do
   @max_replicas 16
   @runs 1_000
 
-  # ---------------------------------------------------------------------------
-  # Model-based test: random fork / event / join / send / deliver / sync, checked
-  # after every step against a ground-truth oracle. Each replica carries the
-  # set of event ids in its causal past; ITC must agree with set inclusion.
-  # The same traffic also runs through the paper-literal spec, which must
-  # produce identical stamps.
-  # ---------------------------------------------------------------------------
+  # Track the events each replica has seen in a separate set. After each
+  # operation, leq?/2 must agree with set inclusion and the stamps must
+  # match the ones ITC.Spec produced for the same sequence.
 
   property "stamps track causal history exactly under arbitrary traffic" do
     check all(commands <- list_of(command(), max_length: 80), max_runs: 400) do
@@ -138,7 +134,7 @@ defmodule ITC.PropertyTest do
   defp assert_invariants({pool, pending, _next}) do
     stamps = Enum.map(pool, &elem(&1, 0))
 
-    # The live ids partition [0, 1) exactly: nothing lost, nothing duplicated.
+    # Each point in [0, 1) must belong to exactly one live replica.
     total =
       Enum.reduce_while(stamps, {:ok, 0}, fn s, {:ok, acc} ->
         {id, _} = ITC.to_tuple(s)
@@ -164,10 +160,7 @@ defmodule ITC.PropertyTest do
     end
   end
 
-  # ---------------------------------------------------------------------------
-  # Differential properties against the paper-literal spec on arbitrary
-  # normalized inputs, including states no traffic would reach.
-  # ---------------------------------------------------------------------------
+  # Generated trees also cover states we might never reach by sending messages.
 
   property "event/1 matches the paper exactly" do
     check all(stamp <- owning_stamp(), max_runs: @runs) do
@@ -184,7 +177,7 @@ defmodule ITC.PropertyTest do
     end
   end
 
-  property "fork/1, peek/1 and leq?/2 match the paper exactly" do
+  property "fork/1, peek/1, leq?/2 and relation/2 match the paper exactly" do
     check all(a <- stamp(), b <- stamp(), max_runs: @runs) do
       {x, y} = ITC.fork(a)
       assert {ITC.to_tuple(x), ITC.to_tuple(y)} == Spec.fork(ITC.to_tuple(a))
@@ -195,6 +188,18 @@ defmodule ITC.PropertyTest do
       {_, ea} = ITC.to_tuple(a)
       {_, eb} = ITC.to_tuple(b)
       assert ITC.leq?(a, b) == Spec.leq(ea, eb)
+      expected_rel = spec_relation(ea, eb)
+      assert ITC.relation(a, b) == expected_rel
+      assert Event.relation(ea, eb) == expected_rel
+    end
+  end
+
+  defp spec_relation(a, b) do
+    case {Spec.leq(a, b), Spec.leq(b, a)} do
+      {true, true} -> :eq
+      {true, false} -> :lt
+      {false, true} -> :gt
+      {false, false} -> :concurrent
     end
   end
 
@@ -228,22 +233,91 @@ defmodule ITC.PropertyTest do
     end
   end
 
+  property "deep trees with mixed large counters preserve paper and pointwise semantics" do
+    check all(
+            a <- boundary_event_tree(),
+            b <- boundary_event_tree(),
+            id <- owning_id(),
+            samples <- list_of(boolean(), length: 128),
+            max_runs: 200
+          ) do
+      {:ok, stamp} = ITC.new(id, a)
+      advanced = ITC.event(stamp)
+      joined = Event.join(a, b)
+      d = Enum.max([depth(a), depth(b), depth(id), depth(advanced.event)])
+
+      assert ITC.to_tuple(advanced) == Spec.event({id, a})
+      assert joined == Spec.join_ev(a, b)
+      assert Event.fill(id, a) == Spec.fill(id, a)
+      assert Event.leq?(a, b) == Spec.leq(a, b)
+      assert Event.relation(a, b) == spec_relation(a, b)
+
+      paths = [List.duplicate(false, d), List.duplicate(true, d), Enum.take(samples, d)]
+
+      for path <- paths do
+        assert value_at(joined, path) == max(value_at(a, path), value_at(b, path))
+
+        if owned_at?(id, path),
+          do: assert(value_at(advanced.event, path) >= value_at(a, path)),
+          else: assert(value_at(advanced.event, path) == value_at(a, path))
+      end
+
+      bits = ITC.encode_compact(stamp, pad: false)
+      assert bits == Spec.encode({id, a})
+      max = Spec.max_ev(a)
+
+      for {encode, decode} <- [
+            {&ITC.encode/1, &ITC.decode/2},
+            {&ITC.encode_compact/1, &ITC.decode_compact/2}
+          ] do
+        bytes = encode.(stamp)
+        assert decode.(bytes, max_counter: max, max_depth: d) == {:ok, stamp}
+        assert decode.(bytes, max_counter: max - 1) == {:error, :counter_too_large}
+      end
+    end
+  end
+
+  defp value_at(n, _path) when is_integer(n), do: n
+  defp value_at({n, l, _r}, [false | path]), do: n + value_at(l, path)
+  defp value_at({n, _l, r}, [true | path]), do: n + value_at(r, path)
+
+  defp owned_at?(id, _path) when id in [0, 1], do: id == 1
+  defp owned_at?({l, _r}, [false | path]), do: owned_at?(l, path)
+  defp owned_at?({_l, r}, [true | path]), do: owned_at?(r, path)
+
   property "decode_compact/2 never crashes on arbitrary input" do
-    check all(bits <- bitstring(max_length: 256), max_runs: @runs) do
-      case ITC.decode_compact(bits) do
-        {:ok, stamp} -> assert ITC.encode_compact(stamp, pad: false) == trim_padding(bits, stamp)
-        {:error, reason} -> assert is_atom(reason)
+    check all(
+            bits <- bitstring(max_length: 256),
+            nodes <- integer(0..64),
+            depth <- integer(0..8),
+            max_runs: @runs
+          ) do
+      for opts <- [[], [max_nodes: nodes, max_depth: depth]] do
+        case ITC.decode_compact(bits, opts) do
+          {:ok, stamp} ->
+            assert ITC.encode_compact(stamp, pad: false) == trim_padding(bits, stamp)
+
+          {:error, reason} ->
+            assert is_atom(reason)
+        end
       end
     end
   end
 
   property "decode/2 never crashes on arbitrary ETF bodies" do
-    check all(body <- binary(max_length: 256), max_runs: @runs) do
+    check all(
+            body <- binary(max_length: 256),
+            nodes <- integer(0..64),
+            depth <- integer(0..8),
+            max_runs: @runs
+          ) do
       bin = <<131, 104, 3, 97, 1, body::binary>>
 
-      case ITC.decode(bin) do
-        {:ok, stamp} -> assert ITC.encode(stamp) == bin
-        {:error, reason} -> assert is_atom(reason)
+      for opts <- [[], [max_nodes: nodes, max_depth: depth]] do
+        case ITC.decode(bin, opts) do
+          {:ok, stamp} -> assert ITC.encode(stamp) == bin
+          {:error, reason} -> assert is_atom(reason)
+        end
       end
     end
   end
@@ -254,11 +328,8 @@ defmodule ITC.PropertyTest do
     prefix
   end
 
-  # ---------------------------------------------------------------------------
-  # Semantic oracles for arbitrary trees. An id is a set of cells
-  # and an event tree is a function over cells; both are expanded to an
-  # explicit 2^depth grid and compared cell by cell.
-  # ---------------------------------------------------------------------------
+  # Divide the interval into 2^depth cells so we can check ownership and
+  # event counts independently of how the trees represent them.
 
   defp depth({l, r}), do: 1 + max(depth(l), depth(r))
   defp depth({_n, l, r}), do: 1 + max(depth(l), depth(r))

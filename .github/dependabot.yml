@@ -4,3 +4,23 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions-patch:
+        update-types: [patch]
+      github-actions-minor:
+        update-types: [minor]
+  - package-ecosystem: mix
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      mix-patch:
+        update-types: [patch]
+      mix-minor:
+        update-types: [minor]

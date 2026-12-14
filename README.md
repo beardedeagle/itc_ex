@@ -1,15 +1,19 @@
 # ITC
 
-Interval Tree Clocks for Elixir, following Almeida, Baquero & Fonte,
+`itc_ex` implements Interval Tree Clocks for Elixir. If two replicas update
+the same record, you can tell whether one had already seen the other's
+change or whether they made their changes independently.
+
+As with version vectors, you keep a clock on each replica. With ITC you
+can add a replica by splitting an existing clock (`fork/1`) and retire it
+by joining the two clocks (`join/2`). You don't have to assign each replica
+a globally unique id. Joining can shrink a clock, but even if you reclaim
+every id, repeated forks and joins can still grow the trees.
+
+The implementation follows Almeida, Baquero & Fonte,
 *Interval Tree Clocks: A Logical Clock for Dynamic Systems*, OPODIS 2008
 (LNCS 5401, [doi:10.1007/978-3-540-92221-6_18](https://doi.org/10.1007/978-3-540-92221-6_18),
 [PDF](https://gsd.di.uminho.pt/members/cbm/ps/itc2008.pdf)).
-
-ITC tracks causality the way version vectors do, but without globally unique
-replica ids. Participants are created with `fork/1` and retired with
-`join/2`, allowing trees to compact as ownership and history merge. Actual
-size depends on allocation history, tree shape and counters as well as the
-live participants; ordinary fork/join churn can grow trees with no lost ids.
 
 ```elixir
 {a, b} = ITC.fork(ITC.seed())
@@ -23,15 +27,37 @@ ITC.join(a, b)                        #=> {:ok, #ITC<1 | 1>}
 
 ## Installation
 
+To install `itc_ex` from Hex, add it to your dependencies in `mix.exs`.
+
 ```elixir
-def deps do
-  [{:itc_ex, "~> 0.1"}]
+defp deps do
+  [
+    {:itc_ex, "~> 0.1.0"}
+  ]
 end
 ```
 
-The OTP application is `:itc_ex` and the module is `ITC`. Existing Erlang ITC
-packages on Hex register an application named `:itc`, so that name is avoided.
-Supported runtimes are Elixir 1.17 or later with OTP 27 or later.
+Then run `mix deps.get` from your project's root directory.
+
+The module is `ITC`. The OTP application is `:itc_ex` because the Erlang
+ITC packages on Hex already use `:itc`.
+
+The oldest [tested combination](#testing) is Elixir 1.17.3 with Erlang/OTP 25.
+Check which [OTP versions](https://elixir.hexdocs.pm/1.20.5/compatibility-and-deprecations.html#between-elixir-and-erlang-otp)
+your version of Elixir supports.
+
+## Guides
+
+If you're new to ITC, start with
+[Understanding interval tree clocks](guides/interval_tree_clocks.md).
+It follows two people editing a shared note offline.
+
+* [Getting started](guides/getting_started.md) and
+  [worked examples](guides/examples.md)
+* [Ownership](guides/ownership.md) and [causality](guides/causality.md)
+* [Wire formats](guides/wire_formats.md) and
+  [interoperability](guides/interoperability.md)
+* [Decoder limits](guides/security.md) and [performance](guides/performance.md)
 
 ## API
 
@@ -41,170 +67,212 @@ Supported runtimes are Elixir 1.17 or later with OTP 27 or later.
 | `fork/1` | Split a stamp into two with disjoint ids. Discard the parent. |
 | `event/1` | Record a local event. Raises on anonymous stamps. |
 | `join/2`, `join!/2` | Merge ids and histories. Returns `{:error, :overlapping_ids}` (or raises) when both stamps own the same region. |
-| `peek/1` | Make an id-less copy for attaching to messages. |
-| `send_event/1`, `receive_event/2`, `sync/2` | Composite operations; receive requires an anonymous message. |
-| `leq?/2`, `relation/2`, `concurrent?/2` | Causal comparison. `relation/2` returns `:eq`, `:lt`, `:gt` or `:concurrent`. |
-| `encode/1`, `decode/2` | External Term Format wire format. |
+| `peek/1` | Copy the history without giving away the id. |
+| `send_event/1`, `receive_event/2`, `sync/2` | Record a send or receive, or synchronize two clocks. Only anonymous messages can be received. |
+| `leq?/2`, `relation/2`, `concurrent?/2` | Compare histories. `relation/2` returns `:eq`, `:lt`, `:gt` or `:concurrent`. |
+| `encode/1`, `decode/2` | Encode and decode Erlang's External Term Format (ETF). |
 | `encode_compact/2`, `decode_compact/2` | The paper's Appendix A bit encoding. |
-| `new/2`, `from_tuple/1`, `to_tuple/1` | Validating constructors and `{id, event}` conversion. |
-| `anonymous?/1` | Check whether a stamp owns no id space. |
-| `valid?/1`, `node_count/1` | Validation and a diagnostic gauge of tree size. |
+| `new/2`, `from_tuple/1`, `to_tuple/1` | Build a stamp from its id and event trees or convert it back to a tuple. |
+| `anonymous?/1` | Returns `true` if the stamp owns no part of the interval. |
+| `valid?/1`, `node_count/1` | Validate a stamp or count the nodes in its trees. |
 
 `ITC.Id` and `ITC.Event` expose the tree operations from the paper (`split`,
 `sum`, `norm`, `fill`, `grow`, `join`, `leq?`) for anyone building on them.
 
 ## Stamps are opaque
 
-Obtain stamps only from the operations above or from the validating
-constructors (`new/2`, `from_tuple/1`, `decode/2`, `decode_compact/2`).
-Every algorithm relies on the paper's normal form; a hand-built `%ITC{}` with
-a non-normalized tree makes `event/1` silently record nothing and makes
-comparisons wrong. Use `valid?/1` on anything you did not get from this
-library.
+Use the functions above to create stamps. Building a struct by hand bypasses
+the checks that both trees are in the normal form the algorithms expect.
+Stamp operations raise `ArgumentError` if either tree is invalid or out of
+normal form. You can pass any term to `valid?/1`.
+
+`new/2` and `from_tuple/1` check the shape and normal form of both trees.
+They don't limit tree size or counter values. For data you receive from a
+peer, use a decoder with explicit limits. If you're saving a stamp to disk,
+store the bytes from `encode/1` and use `decode/2` to read them back. Set
+the limits high enough to read the stamps you've saved.
 
 ## Ownership rules
 
-The id is a capability. If it is ever duplicated, two holders record events
-into the same region, their histories become indistinguishable, and
-comparisons start returning wrong answers without any error.
+If two processes record events with copies of the same id, they can give
+different events the same timestamp. At that point you can get the wrong
+answer from a comparison without ever seeing an error.
 
-* Derive every stamp from a single `seed/0`.
-* After `fork/1`, keep only the two children.
-* A restarted participant resumes from its last durable stamp, or gets a new
-  fork from a live holder. It never seeds again.
-* Never recover to a stamp older than an externally visible event,
-  acknowledgement or ownership transfer. Durably couple these effects with
-  their stamp updates, or recover state that includes them before reusing
-  ownership.
-* Reclaim a crashed participant's id by joining its last durable stamp, but
-  only if that stamp includes all externally visible changes, after a
-  consensus decision that it is dead, and with the old holder fenced.
-  Fencing alone neither repairs stale history nor revokes ids already
-  delegated to live participants.
+* Call `seed/0` once for the entire system.
+* When you fork a stamp, discard the parent and keep the two children.
+* Have one process at a time update each owning stamp.
+* After a successful `join/2` or `join!/2`, replace both owning stamps with
+  the result. After a successful `sync/2`, use the two stamps it returns.
+* On restart, resume from the last durable stamp or get a new fork from
+  a live participant. Don't call `seed/0` again.
 
-For example, sending an event and then recovering the sender's earlier
-checkpoint lets a different event reuse that timestamp. A receiver of the
-first event then appears to have seen the second. The library cannot detect
-this rollback; persisting an old parent across a published fork similarly
-duplicates ownership.
+Suppose you send a message, crash and restart from a checkpoint you took
+before the send. Your next event can reuse the timestamp on that message.
+Anyone who received it now appears to have seen your new event as well.
+Restoring the parent after you've handed out a fork has a similar problem.
+You'd own part of the id you just gave away.
 
-On successful `join/2` or `join!/2`, discard the owning inputs and use the
-merged stamp. On successful `sync/2`, replace the owning inputs with the two
-returned stamps. Anonymous message snapshots may be retained and redelivered.
-Create them with `peek/1` or `send_event/1`: `receive_event/2` rejects owning
-messages with `{:error, :non_anonymous_message}` and preserves the receiver's
-id. Both send and receive raise `ArgumentError` on an anonymous local stamp.
+Save the stamp along with the changes, acknowledgements and ownership
+transfers other participants can see. If you can't save them together,
+recover all of those updates before you use the id again.
 
-`join/2` detects overlap instead of silently taking the union. In a correct
-system, overlap means one of the rules above was broken; the usual cause is a
-zombie still holding an id that was reclaimed.
+Before reclaiming a crashed participant's id, use consensus to agree that
+it's dead and fence it off so it can't resume writing. Only then can you
+join its last durable stamp, and only if it includes every visible update.
+Fencing can't recover missing history or take back ids the participant
+already handed out. If `join/2` reports an overlap, check whether a former
+owner is still using an id you've reclaimed.
+
+For messages, use `peek/1` or `send_event/1`. You can keep and redeliver
+these anonymous copies. `receive_event/2` keeps the receiver's id and
+returns `{:error, :non_anonymous_message}` if the message owns an id.
+Both send and receive raise `ArgumentError` if the local stamp is anonymous.
 
 ## Wire formats
 
-| | `encode/1` | `encode_compact/2` |
+| Property | `encode/1` | `encode_compact/2` |
 | --- | --- | --- |
 | Format | `{1, id, event}` as External Term Format | Appendix A bits, zero-padded to whole bytes |
-| Size | Depends on trees and counters | Depends on trees and counters; often smaller |
-| Stable across OTP releases | Test canonical bytes across supported runtimes | Independent of OTP's ETF encoder |
-| Interoperable with | BEAM nodes running this library | The Erlang reference implementation (`itc:encode/1`, `itc:decode/1`) |
+| Size | Depends on the trees and counters | Also depends on the trees and counters, often smaller |
+| Stable across OTP releases | CI compares the bytes across supported runtimes | Independent of OTP's ETF encoder |
+| Interoperable with | BEAM nodes running this library | Appendix A codecs, tested with Bondy's Erlang implementation |
 
-`encode_compact(stamp, pad: false)` returns the exact bitstring that the
-reference `itc:encode/1` produces, which is what its `itc:decode/1` expects.
-`decode_compact/2` accepts either form.
+Use `encode_compact(stamp, pad: false)` if you need the exact bits from
+Appendix A. `decode_compact/2` accepts those bits or the same bits padded
+with zeros to the next byte boundary.
 
-ETF canonicality uses the receiving runtime's encoder. Test supported OTP
-versions before rolling upgrades: differing encodings can be rejected as
-`:non_canonical`. Encoding success does not guarantee acceptance under the
-decoder's configured byte and counter limits.
+The tests include 20 examples from Bondy's Erlang `bondy_itc:encode/1` at
+commit `b3748a19ee15f7dd61740ceea109efa1d69aa9a9`. See
+`test/fixtures/compact_vectors.exs` for their source. On OTP 29 we also
+exchanged 256 combinations of stamps with Bondy's implementation in both
+directions. These checks don't cover the paper authors' Erlang code.
 
-Both decoders treat input as untrusted. `decode/2` requires a binary and
-`decode_compact/2` a bitstring (including binaries); other types are programmer
-errors. Check the type first if the source does not guarantee it.
+If you use ETF, check the bytes on both OTP versions before a rolling
+upgrade. `decode/2` expects the uncompressed tuple and integer encodings
+that `:erlang.term_to_binary/2` writes. If the tags differ, `decode/2`
+can return `{:error, :non_canonical}` for the same stamp.
 
-1. Reject input larger than `:max_bytes` (default 64 KiB) before parsing.
-2. ETF only: require the uncompressed header `encode/1` writes. Compressed
-   terms would otherwise inflate up to roughly 8000x before validation.
-   Parse with `[:safe]`, so no atoms are created, and reject trailing bytes.
-3. Compact only: count integer prefixes before building any number, so a
-   long run of prefix bits costs linear time, and accept either the exact
-   bitstring or the binary zero-padded to the next byte boundary, nothing in
-   between.
-4. Require both trees to be normalized.
-5. Reject any counter above `:max_counter` (default 2^64 - 1). A peer that
-   injects huge integers would otherwise make every later stamp carry them.
-6. Require the input to be the canonical encoding of the result, so for any
-   accepted binary, byte equality is stamp equality.
+Check the type of incoming data if your transport doesn't guarantee it.
+`decode/2` expects a binary and `decode_compact/2` accepts any bitstring,
+including a binary. Passing another type is a programming error.
 
-Encoded size limits do not bound expanded heap or stack use. A 64 KiB compact
-input with a deeply nested id used roughly 8 MB of process memory immediately
-after decoding in one local probe; this is not a peak-memory bound. Choose
-`:max_bytes` together with decode concurrency.
-Avoid logging whole untrusted stamps when accepting unbounded counters;
-their textual representation can be much larger than the input.
+A stamp you can encode may still exceed the limits you've set on the
+receiving end.
 
-Both encoders run in time linear in input size; decoders do so with bounded
-counters. Finite counter validation stops at the first cumulative value
-above the limit, so an oversized ETF integer is rejected without propagating
-it through every ancestor. Very large finite limits can still make arithmetic
-on cumulative offsets cost tree depth times integer width.
-`max_counter: :infinity` skips that check. Run
-`mix run bench/size_and_decode.exs` for two-participant churn, accepted compact
-inputs with large finite limits, and rejected oversized ETF counters.
+1. Both decoders check `:max_bytes` (64 KiB by default) before parsing.
+2. `decode/2` reads only ETF tuples and integers and rejects trailing bytes.
+   It never creates atoms. It rejects compressed terms up front because
+   they can expand to roughly 8,000 times their size before validation.
+3. `decode_compact/2` counts prefix bits before building each integer.
+   That keeps the cost of reading a long prefix linear. It rejects partial
+   padding, extra bytes and nonzero padding.
+4. Both decoders require normalized trees and a canonical encoding. Within
+   each binary format, equal stamps have identical bytes.
+5. Both reject cumulative counters above `:max_counter` (default `2^64 - 1`).
+   Otherwise, one large counter from a peer could end up in every subsequent
+   stamp.
 
-ITC has no defence against a peer that lies about its history or ownership.
-Authenticate stamps at the transport layer; applications still own peer
-authorization, durable state transitions and fencing.
+You can also set `:max_nodes` and `:max_depth`. Both default to `:infinity`.
+The node count includes both trees and any implicit zero leaves. A node's
+base doesn't count as a separate node. Each tree starts at depth zero.
+Exceeding either limit returns `{:error, :too_many_nodes}` or
+`{:error, :too_deep}`. Both decoders check these limits and the cumulative
+counters as they read, before building deeper trees or oversized integers.
+
+A byte limit alone won't tell you how much heap or stack space you'll need.
+In one local test, the process used about 8 MB immediately after decoding a
+64 KiB compact stamp with a deeply nested id. Peak usage could have been
+higher. Consider how many stamps you'll decode at once when you set the
+limits.
+
+If you need to limit memory per process, decode in a monitored worker.
+Inside the worker, call `Process.flag(:max_heap_size, %{size: words,
+kill: true, error_logger: false})`. Handle its exit, set a timeout and
+limit the number of workers. The VM checks the heap size during garbage
+collection, so the process can exceed the limit between collections.
+If you allow unbounded counters, avoid logging whole stamps. Printing one
+can take far more space than the encoded stamp.
+
+Encoding takes linear time, as does decoding with bounded counters. With
+a finite `:max_counter` the decoder stops at the first value over the limit.
+If you set a very large limit, adding up offsets can still cost as much as
+the tree depth times the integer width. `max_counter: :infinity` skips the
+counter check. Run `just bench-decode` to measure repeated forks and joins
+between two participants, compact decoding with large finite limits and
+rejection of oversized ETF counters.
+
+A peer can lie about its history or ownership and still send a valid stamp.
+Authenticate messages in transit. Your application has to decide who can
+write, persist the updates and keep former owners from writing again.
 
 ## Testing
 
+From a development checkout, follow the [setup instructions][contributing].
+The first command installs Git hooks. The second runs the pre-push checks.
+
 ```sh
-mix test --warnings-as-errors  # unit tests, doctests and StreamData properties
-mix dialyzer
-mix hex.audit
-mix deps.unlock --check-unused
-mix format --check-formatted
-mix compile --force --warnings-as-errors
-mix docs --warnings-as-errors
-mix hex.build
-mix run --no-start scripts/check_package.exs
-npx --yes markdownlint-cli2@0.23.3 README.md CHANGELOG.md
+mise exec -- just setup
+mise exec -- just quality
 ```
 
-The suite checks the implementation against independent oracles and against
-the paper itself:
+Run `just test` for the unit tests, doctests, guide examples and StreamData
+properties. Run `just --list` to see the individual checks.
 
-* **The paper as code.** `test/support/itc_spec.ex` transcribes the paper's
-  definitions literally, using the general recursive `min`, allocating
-  `lift`s, and the lexicographic cost the paper says its constant N stands in
-  for. `event`, `join`, `fork`, `peek`, `leq` and the Appendix A encoder must
-  agree with it exactly on arbitrary normalized inputs.
-* **The paper's example.** Every intermediate stamp of the run in section
-  5.1, derived by hand.
-* **Causality.** Random fork, event, join, sync and asynchronous message
-  traffic runs alongside a ground-truth set of event ids per replica.
-  After every step:
-  * `leq?/2` agrees with set inclusion for live replicas and retained messages,
-    including delayed, repeated and reordered delivery after sender retirement;
-  * the live ids partition [0, 1) exactly;
-  * every stamp is normalized, matches the spec, and survives both wire
-    formats.
-* **Semantics.** Ids are expanded to explicit cell sets and event trees to
-  explicit per-cell values. Normalization must preserve membership and cell
-  values on raw trees and yield normal form. `split` and `sum` must match set operations,
-  `Event.join` the pointwise max, and `leq?` the pointwise `<=`. `event/1`
-  must raise at least one owned cell and leave every unowned cell unchanged.
-* **Hostile input.** Compressed ETF, non-canonical encodings, oversized
-  counters, long integer prefixes, truncation, bad padding and arbitrary bit
-  strings and ETF bodies.
+* `test/support/itc_spec.ex` implements the paper's definitions directly.
+  It finds the minimum recursively, builds the lifted trees and compares
+  the number of expansions before comparing depths, as the paper does
+  with its large constant N. We compare `event`, `join`, `fork`, `peek`,
+  `leq` and the Appendix A encoder against this implementation on randomly
+  generated trees in normal form.
+* We check every intermediate stamp in the example from section 5.1 against
+  the values worked out by hand.
+* As replicas fork, record events, join, sync and exchange messages, we keep
+  a separate set of event ids for each replica. After every operation we
+  compare `leq?/2` with set inclusion for replicas and saved messages. We
+  delay, repeat and reorder deliveries, even after the sender retires. We
+  also check that the live ids cover [0, 1) exactly once and that every
+  stamp is normalized, agrees with the spec and survives both wire formats.
+* We divide the interval into cells and check each cell's ownership and
+  counter. Normalization has to preserve both and produce normal form.
+  We check `split` and `sum` against set operations. In each cell,
+  `Event.join` must keep the larger count and `leq?` must agree with `<=`.
+  `event/1` must advance at least one owned cell and leave every unowned
+  cell alone.
+* We try compressed ETF, non-canonical encodings, oversized counters, long
+  integer prefixes, truncated data, bad padding, random bitstrings and
+  arbitrary ETF bodies.
 
-The development toolchain is pinned in `.tool-versions`. CI is configured to
-check Elixir 1.17 with OTP 27 and the pinned current runtime, including package
-contents and compilation of the extracted package without development
-dependencies.
-Before publishing, tag the reviewed release commit `v0.1.0` so the generated
-documentation's source links refer to that release.
+`.tool-versions` pins the development toolchain. CI runs the following
+combinations of Elixir and Erlang/OTP.
+
+| Elixir | Erlang/OTP |
+| --- | --- |
+| 1.17.3 | 25, 26, 27 |
+| 1.18.6 | 25, 26, 27 |
+| 1.19.7 | 26, 27, 28 |
+| 1.20.5 | 27, 28, 29 |
+
+Each runtime encodes and decodes the same ETF examples. CI compares the
+resulting bytes across all 12 jobs, checks package contents and compiles
+the extracted package without development dependencies. CI reports coverage
+on the pinned runtime. There's no minimum percentage required to pass.
+
+See the [benchmark guide][bench] for measurement details and
+[distribution guide](DISTRIBUTION.md) for package verification.
+
+## Contributing
+
+Read the [contributing guide][contributing] and [Code of Conduct][conduct].
+Report [accessibility barriers][accessibility] or follow the
+[security policy][security] to report a vulnerability privately.
+
+[bench]: https://github.com/beardedeagle/itc_ex/blob/main/bench/README.md
+[contributing]: https://github.com/beardedeagle/itc_ex/blob/main/.github/CONTRIBUTING.md
+[conduct]: https://github.com/beardedeagle/itc_ex/blob/main/.github/CODE_OF_CONDUCT.md
+[accessibility]: https://github.com/beardedeagle/itc_ex/blob/main/.github/ACCESSIBILITY.md
+[security]: https://github.com/beardedeagle/itc_ex/security/policy
 
 ## License
 
 Copyright 2026 beardedeagle. Licensed under
-[Apache-2.0](https://github.com/beardedeagle/itc_ex/blob/v0.1.0/LICENSE).
+[Apache-2.0](https://github.com/beardedeagle/itc_ex/blob/main/LICENSE).

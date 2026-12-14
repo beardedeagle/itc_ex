@@ -1,4 +1,7 @@
 {
   // Skip files .gitignore excludes (deps/, doc/, _build/).
-  "gitignore": true
+  "gitignore": true,
+  "config": {
+    "MD013": { "tables": false }
+  }
 }

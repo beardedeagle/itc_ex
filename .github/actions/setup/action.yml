@@ -1,0 +1,42 @@
+name: Set up Just and the BEAM
+description: Install verified tools for the selected runtime
+inputs:
+  beam:
+    description: Install Elixir and Erlang/OTP
+    default: 'true'
+outputs:
+  elixir:
+    description: Resolved Elixir version
+    value: ${{ steps.versions.outputs.elixir }}
+  otp:
+    description: Resolved OTP version
+    value: ${{ steps.versions.outputs.otp }}
+runs:
+  using: composite
+  steps:
+    - name: Install Just from the pinned archive
+      shell: bash
+      # Add only the private directory containing Just to PATH. A newline or
+      # colon in RUNNER_TEMP could add another directory.
+      run: | # zizmor: ignore[github-env]
+        set -euo pipefail
+        [[ $RUNNER_TEMP == /* && $RUNNER_TEMP != *[$'\r\n:']* ]]
+        bin=$(mktemp -d "$RUNNER_TEMP/itc-bin.XXXXXXXX")
+        bash .github/scripts/tool.sh just --install-bin "$bin"
+        echo "$bin" >> "$GITHUB_PATH"
+    - name: Resolve runtime versions
+      id: versions
+      if: inputs.beam == 'true'
+      shell: bash
+      run: just resolve-runtime >> "$GITHUB_OUTPUT"
+    - name: Install Elixir and Erlang/OTP
+      if: inputs.beam == 'true'
+      uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+      with:
+        elixir-version: ${{ steps.versions.outputs.elixir }}
+        otp-version: ${{ steps.versions.outputs.otp }}
+        version-type: strict
+    - name: Verify the installed runtime
+      if: inputs.beam == 'true'
+      shell: bash
+      run: just check-toolchain

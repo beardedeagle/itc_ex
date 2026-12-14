@@ -1,0 +1,36 @@
+name: Bug report
+labels: [bug]
+description: Report incorrect clock behavior, an unexpected error or a regression.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Report security issues privately](https://github.com/beardedeagle/itc_ex/security/advisories/new).
+        Remove personal data, secrets and production stamps from examples.
+  - type: input
+    id: versions
+    attributes:
+      label: Which versions of itc_ex, Elixir and Erlang/OTP are you using?
+      description: Include the itc_ex version or commit and the output of elixir --version if available.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce the problem?
+      description: Include the smallest example that fails and any decoder options you passed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include the error, the value you got or the seed from the failing test.
+    validations:
+      required: true
