@@ -102,21 +102,42 @@ jobs:
           digest-mismatch: error
       - run: just compare-interop
 
+  required:
+    name: CI
+    needs: [check, interoperability]
+    # A skipped job can satisfy a required check even when a dependency failed.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require all runtimes and interoperability to pass
+        env:
+          RUNTIMES: ${{ needs.check.result }}
+          INTEROPERABILITY: ${{ needs.interoperability.result }}
+        run: |
+          test "$RUNTIMES" = success
+          test "$INTEROPERABILITY" = success
+
   # The regular checks run independently on pull requests. A release waits
   # for fresh runs on the same commit before it can sign a package.
   docs:
+    name: Release documentation
     if: inputs.release
     uses: ./.github/workflows/docs.yml # zizmor: ignore[self-repository]
 
   performance:
+    name: Release performance
     if: inputs.release
     uses: ./.github/workflows/performance.yml # zizmor: ignore[self-repository]
 
   security:
+    name: Release security
     if: inputs.release
     uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository]
 
   workflows:
+    name: Release workflow security
     if: inputs.release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
