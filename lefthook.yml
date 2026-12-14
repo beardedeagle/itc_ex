@@ -1,0 +1,19 @@
+pre-commit:
+  commands:
+    review:
+      run: mise exec -- just pre-commit
+
+pre-push:
+  commands:
+    ci-elixir:
+      run: mise exec -- just ci-elixir
+    docs:
+      run: mise exec -- just docs-check
+    security:
+      run: mise exec -- just security
+    workflows:
+      run: mise exec -- just workflow-security
+    benchmark-tests:
+      run: mise exec -- just test-bench
+    benchmarks:
+      run: mise exec -- just bench

@@ -1,4 +1,4 @@
-# Run after `mix hex.build`: mix run --no-start scripts/check_package.exs
+# Run with `just verify-package` to build and check the same archive.
 config = Mix.Project.config()
 archive = ~c"#{config[:app]}-#{config[:version]}.tar"
 {:ok, outer} = :erl_tar.extract(archive, [:memory])
@@ -8,7 +8,8 @@ archive = ~c"#{config[:app]}-#{config[:version]}.tar"
 expected =
   Enum.sort(
     Path.wildcard("lib/**/*.ex") ++
-      ["mix.exs", "README.md", "CHANGELOG.md", "LICENSE", ".formatter.exs"]
+      config[:docs][:extras] ++
+      ["guides/assets/diagrams.js", "mix.exs", "LICENSE", ".formatter.exs"]
   )
 
 actual = files |> Enum.map(fn {path, _} -> List.to_string(path) end) |> Enum.sort()
@@ -21,6 +22,11 @@ end
 
 for {path, bytes} <- files do
   unless bytes == File.read!(path), do: Mix.raise("Package differs from source: #{path}")
+
+  if String.contains?(bytes, File.cwd!() <> "/") or
+       Regex.match?(~r{/(?:Users|home)/[^/\s]+/}, bytes) do
+    Mix.raise("Local build path found in #{path}")
+  end
 end
 
 Mix.shell().info("Package contains exactly the intended source, documentation and license files.")

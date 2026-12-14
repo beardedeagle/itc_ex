@@ -1,20 +1,18 @@
 defmodule ITC.Spec do
   @moduledoc """
-  The ITC paper transcribed literally, as an executable specification for
-  differential tests. Section numbers refer to Almeida, Baquero & Fonte,
-  "Interval Tree Clocks", OPODIS 2008.
+  An independent implementation of the definitions in Almeida, Baquero
+  & Fonte, "Interval Tree Clocks", OPODIS 2008. Stamps are `{id, event}`
+  tuples.
 
-  This deliberately does not share code or shortcuts with `lib/`:
+  The property tests compare the library against this module. Keep it
+  independent of `lib/` so a bug in a shared helper can't make both sides
+  agree on the wrong result.
 
-    * `min/1` is the general recursive definition (5.2), not the
-      normal-form shortcut;
-    * `leq/2` lifts subtrees exactly as written (5.3.1), allocating as it goes;
-    * `grow/2` uses the lexicographic `{expansions, depth}` cost that the paper
-      says its constant N stands in for (5.3.4), so no constant is needed;
-    * the Appendix A encoder builds a list of bits straight from the
-      equations.
-
-  Stamps are `{id, event}` tuples.
+    * `min_ev/1` implements the recursive minimum from section 5.2.
+    * `leq/2` builds the lifted subtrees from section 5.3.1.
+    * `grow/2` compares `{expansions, depth}` directly. Section 5.3.4 uses
+      a large constant N to give expansions priority over depth.
+    * The encoder builds a list of bits using the equations in Appendix A.
   """
 
   import Bitwise

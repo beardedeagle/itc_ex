@@ -1,32 +1,39 @@
-# The directory Mix will write compiled artifacts to.
+# Mix builds
 /_build/
+/_build-*/
 
-# If you run "mix test --cover", coverage assets end up here.
+# Test coverage
 /cover/
 
-# The directory Mix downloads your dependencies sources to.
+# Mix dependencies
 /deps/
 /.fetch
 
-# Where third-party dependencies like ExDoc output generated docs.
+# Generated docs
 /doc/
 
-# Temporary files, for example, from tests.
+# Temporary files
 /tmp/
 
-# If the VM crashes, it generates a dump, let's ignore it too.
+# Crash dumps and profiler output
 erl_crash.dump
 /rebar3.crashdump
+/*.dump
+/*.fprof
 
-# Also ignore archive artifacts (built via "mix archive.build").
+# Mix archives and compiled modules
 *.ez
 *.beam
 
 # Keep local secrets out of version control.
 /config/*.secret.exs
 
-# Ignore package tarball (built via "mix hex.build").
+# Hex packages and release files
 /itc_ex-*.tar
+/itc_ex-*.tar.sigstore.json
+/dist/
+/SHA256SUMS
+/sbom.*.json
 
 # macOS Finder metadata.
 .DS_Store
@@ -38,3 +45,4 @@ erl_crash.dump
 /.codegraph/
 /.tgrep/
 /.zvec-grep/
+/.expert/

@@ -1,0 +1,35 @@
+name: Accessibility report
+labels: [accessibility]
+description: Report trouble reading the docs, following an example or using the tools.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A short description is enough. You don't need to include screenshots
+        or personal or medical details. Please remove private information from
+        any examples.
+  - type: dropdown
+    id: impact
+    attributes:
+      label: How does the barrier affect you?
+      options:
+        - I cannot complete the task
+        - I need a difficult workaround
+        - It slows me down or causes confusion
+        - A small change would help
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What were you trying to do and what got in the way?
+      description: Include a page, file, command or steps to reproduce if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Which tools or settings were you using?
+      description: If you'd like, include the browser, terminal, assistive technology or settings you used.
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would make this easier to use?
