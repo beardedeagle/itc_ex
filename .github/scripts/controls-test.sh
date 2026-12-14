@@ -58,6 +58,18 @@ defmodule Fixture.MixProject do
 end
 EOF
 echo '%{demo: {:hex, :demo, "1.0.0", "digest", [], [], "hexpm", "checksum"}}' > mix.lock
+
+# Neither inventory can find demo by reading the outer Hex metadata alone.
+mkdir dist
+printf '%s\n' '{<<"name">>,<<"itc_ex">>}.' '{<<"version">>,<<"1.2.3">>}.' > metadata.config
+COPYFILE_DISABLE=1 tar -czf contents.tar.gz mix.lock
+COPYFILE_DISABLE=1 tar -cf dist/itc_ex-1.2.3.tar metadata.config contents.tar.gz
+TAG=v1.2.3 RELEASE_DIR="$work/dist" just --justfile "$scripts/../../Justfile" sbom
+jq -e 'any(.components[]?; .name == "demo" and .version == "1.0.0") or
+  error("CycloneDX inventory missed demo in contents.tar.gz")' dist/sbom.cdx.json >/dev/null
+jq -e 'any(.packages[]; .name == "demo" and .versionInfo == "1.0.0") or
+  error("SPDX inventory missed demo in contents.tar.gz")' dist/sbom.spdx.json >/dev/null
+
 echo '{<<"name">>,<<"demo">>}.
 {<<"version">>,<<"1.0.0">>}.
 {<<"licenses">>,[<<"MIT">>]}.' > deps/demo/hex_metadata.config

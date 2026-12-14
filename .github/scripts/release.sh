@@ -89,7 +89,9 @@ cd -- "${RELEASE_DIR:-.}"
 case $1 in
   sbom)
     check_package
-    SYFT_CHECK_FOR_APP_UPDATE=false bash "$tool" syft scan "file:$package" \
+    # Hex stores the shipped files one archive deeper, in contents.tar.gz.
+    SYFT_CHECK_FOR_APP_UPDATE=false SYFT_PACKAGE_NESTED_ARCHIVE_MAX_DEPTH=1 \
+      bash "$tool" syft scan "file:$package" \
       --source-name itc_ex --source-version "$version" \
       -o cyclonedx-json=sbom.cdx.json -o spdx-json=sbom.spdx.json
     check_inventories
